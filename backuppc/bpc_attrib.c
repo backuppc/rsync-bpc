@@ -529,9 +529,9 @@ bpc_digest *bpc_attrib_dirDigestGet(bpc_attrib_dir *dir)
     return &dir->digest;
 }
 
-static int read_more_data(bpc_fileZIO_fd *fd, uchar *buf, size_t bufSize, size_t *nRead, uchar **bufPP, char *attribPath)
+static int read_more_data(bpc_fileZIO_fd *fd, uchar *buf, size_t bufSize, ssize_t *nRead, uchar **bufPP, char *attribPath)
 {
-    int thisRead;
+    ssize_t thisRead;
     /*
      * move the remaining part of the buffer down, and read more data
      */
@@ -698,7 +698,7 @@ int bpc_attrib_dirRead(bpc_attrib_dir *dir, char *dirPath, char *attribFilePath,
 {
     bpc_strBuf *attribPath = bpc_strBuf_new();
     bpc_fileZIO_fd fd = { .fd = -1 };
-    size_t nRead = 0;
+    ssize_t nRead = 0;
     uint32 magic = 0;
     uchar buf[8 * 65536], *bufP;
     STRUCT_STAT st;
@@ -848,6 +848,7 @@ int bpc_attrib_dirRead(bpc_attrib_dir *dir, char *dirPath, char *attribFilePath,
 
         if ( nRead < 20 ) {
             bpc_logErrf("bpc_attrib_dirRead: can't read at least 20 bytes from %s\n", attribPath->s);
+            bpc_fileZIO_close(&fd);
             bpc_strBuf_free(attribPath);
             bpc_strBuf_free(attribPathNew);
             return -1;
@@ -912,7 +913,7 @@ int bpc_attrib_dirRead(bpc_attrib_dir *dir, char *dirPath, char *attribFilePath,
             uchar *bufPsave = bufP;
             int xattrFixup = 0;
 
-            if ( nRead == sizeof(buf) && bufP > buf + nRead - 2 * BPC_MAXPATHLEN
+            if ( nRead == (ssize_t)sizeof(buf) && bufP > buf + nRead - 2 * BPC_MAXPATHLEN
                     && read_more_data(&fd, buf, sizeof(buf), &nRead, &bufP, attribPath->s) ) {
                 bpc_fileZIO_close(&fd);
                 bpc_strBuf_free(attribPath);
@@ -978,7 +979,7 @@ int bpc_attrib_dirRead(bpc_attrib_dir *dir, char *dirPath, char *attribFilePath,
             int64 sizeDiv4GB;
             uint type;
 
-            if ( nRead == sizeof(buf) && bufP > buf + nRead - 2 * BPC_MAXPATHLEN
+            if ( nRead == (ssize_t)sizeof(buf) && bufP > buf + nRead - 2 * BPC_MAXPATHLEN
                     && read_more_data(&fd, buf, sizeof(buf), &nRead, &bufP, attribPath->s) ) {
                 bpc_fileZIO_close(&fd);
                 bpc_strBuf_free(attribPath);
@@ -1020,6 +1021,7 @@ int bpc_attrib_dirRead(bpc_attrib_dir *dir, char *dirPath, char *attribFilePath,
         }
     } else {
         bpc_logErrf("Unexpected magic number 0x%x read from %s\n", magic, attribPath->s);
+        bpc_fileZIO_close(&fd);
         bpc_strBuf_free(attribPath);
         return -1;
     }
