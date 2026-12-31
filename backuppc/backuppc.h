@@ -395,6 +395,7 @@ typedef struct {
     int backupNum;
     int compress;
     int readOnly;
+    int keepDeleted;
     uint cacheLruCnt;
 
     /*
@@ -450,6 +451,7 @@ void bpc_attribCache_setDeltaInfo(bpc_attribCache_info *ac, bpc_deltaCount_info 
 void bpc_attribCache_setMergeList(bpc_attribCache_info *ac, bpc_backup_info *bkupList, int bkupCnt);
 void bpc_attribCache_destroy(bpc_attribCache_info *ac);
 int bpc_attribCache_readOnly(bpc_attribCache_info *ac, int readOnly);
+int bpc_attribCache_keepDeleted(bpc_attribCache_info *ac, int keepDeleted);
 void bpc_attribCache_setCurrentDirectory(bpc_attribCache_info *ac, char *dir);
 bpc_attrib_file *bpc_attribCache_getFile(bpc_attribCache_info *ac, char *path, int allocate_if_missing, int dontReadInode);
 int bpc_attribCache_setFile(bpc_attribCache_info *ac, char *path, bpc_attrib_file *file, int dontOverwriteInode);

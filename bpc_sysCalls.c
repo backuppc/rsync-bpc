@@ -92,6 +92,7 @@ void bpc_sysCall_init(
     CompressLevel = newCompress;
     if ( prevBkupNum >= 0 ) {
         bpc_attribCache_init(&acOld, hostName, prevBkupNum, shareNameUM, prevCompress);
+        bpc_attribCache_keepDeleted(&acOld, 1);
         bpc_strBuf_snprintf(hostDir, 0, "%s/pc/%s/%d", topDir, hostName, prevBkupNum);
         bpc_poolRefDeltaFileInit(&DeltaOld, hostDir->s);
         bpc_attribCache_setDeltaInfo(&acOld, &DeltaOld);
@@ -212,6 +213,7 @@ void bpc_sysCall_setInode0Debug(int inode0, char *hostName, char *shareNameUM, i
     Stats.Inode0 = inode0;
     if ( prevBkupNum >= 0 ) {
         bpc_attribCache_init(&acOld, hostName, prevBkupNum, shareNameUM, prevCompress);
+        bpc_attribCache_keepDeleted(&acOld, 1);
         acOldUsed = 1;
     }
 }

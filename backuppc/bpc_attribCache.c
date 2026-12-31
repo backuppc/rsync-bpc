@@ -26,6 +26,7 @@ void bpc_attribCache_init(bpc_attribCache_info *ac, char *hostName, int backupNu
 {
     ac->backupNum     = backupNum;
     ac->compress      = compress;
+    ac->keepDeleted   = 0;
     ac->cacheLruCnt   = 0;
     ac->bkupMergeList = NULL;
     ac->bkupMergeCnt  = 0;
@@ -88,6 +89,17 @@ int bpc_attribCache_readOnly(bpc_attribCache_info *ac, int readOnly)
 {
     if ( readOnly >= 0 ) ac->readOnly = readOnly;
     return ac->readOnly;
+}
+
+/*
+ * In a backup that is stored as reverse deltas, an entry of type BPC_FTYPE_DELETED means that the
+ * file was created after this backup.  These entries have to be kept if attributes are read again
+ * after they were flushed.
+ */
+int bpc_attribCache_keepDeleted(bpc_attribCache_info *ac, int keepDeleted)
+{
+    if ( keepDeleted >= 0 ) ac->keepDeleted = keepDeleted;
+    return ac->keepDeleted;
 }
 
 void bpc_attribCache_setCurrentDirectory(bpc_attribCache_info *ac, char *dir)
@@ -332,7 +344,9 @@ static bpc_attribCache_dir *bpc_attribCache_loadPath(bpc_attribCache_info *ac, b
         /*
          * remove any extraneous BPC_FTYPE_DELETED file types
          */
-	bpc_hashtable_iterate(&attr->dir.filesHT, (void*)bpc_attribCache_removeDeletedEntries, attr);
+        if ( !ac->keepDeleted ) {
+            bpc_hashtable_iterate(&attr->dir.filesHT, (void*)bpc_attribCache_removeDeletedEntries, attr);
+        }
     }
     if ( attr->dirty ) {
         if ( BPC_LogLevel >= 8 ) bpc_logMsgf("bpc_attribCache_loadPath: will rewrite path = %s -> dir = %s, fileName = %s, attribPath = %s\n", path, dirStr->s, fileName->s, attribPath->s);
