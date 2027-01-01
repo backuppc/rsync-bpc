@@ -153,8 +153,13 @@ void bpc_am_generator(int generator, int pid)
     bpc_lib_setTmpFileUnique(generator);
 }
 
+/*
+ * Returns -1 if the attributes couldn't be written, so that the backup isn't complete, or otherwise the number of errors
+ */
 int bpc_sysCall_cleanup(void)
 {
+    int attribErr = 0;
+
     fflush(stdout);
     fflush(stderr);
     if ( LogLevel >= 4 ) bpc_logMsgf("bpc_sysCall_cleanup: doneInit = %d\n", DoneInit);
@@ -163,6 +168,14 @@ int bpc_sysCall_cleanup(void)
         if ( preserve_hard_links ) hard_link_bpc_update_link_count();
         bpc_attribCache_flush(&acNew, 1, NULL);
         if ( acOldUsed ) bpc_attribCache_flush(&acOld, 1, NULL);
+        /*
+         * this includes errors before, when the cache was full
+         */
+        attribErr = acNew.errorCnt + (acOldUsed ? acOld.errorCnt : 0);
+        if ( attribErr ) {
+            Stats.ErrorCnt += attribErr;
+            bpc_logErrf("bpc_sysCall_cleanup: can't write all attributes; the backup isn't complete\n");
+        }
     }
     if ( LogLevel >= 6 ) {
         fprintf(stderr, "RefCnt Deltas for new backup\n");
@@ -190,7 +203,7 @@ int bpc_sysCall_cleanup(void)
             (unsigned long long)Stats.InodeCurr);
     fflush(stdout);
     fflush(stderr);
-    return Stats.ErrorCnt;
+    return attribErr ? -1 : Stats.ErrorCnt;
 }
 
 void bpc_progress_fileDone(void)
@@ -436,6 +449,7 @@ static FdInfo *bpc_fileOpen(bpc_attribCache_info *ac, char *fileName, int flags)
              */
             fd->posn = fd->fileSize;
             if ( bpc_fileSwitchToDisk(ac, fd) ) {
+                bpc_fileZIO_close(&fdz);
                 bpc_fileDescFree(fd);
                 return NULL;
             }
@@ -443,6 +457,7 @@ static FdInfo *bpc_fileOpen(bpc_attribCache_info *ac, char *fileName, int flags)
                 if ( bpc_fileWriteBuffer(fd->tmpFd, fd->buffer, nRead) ) {
                     bpc_logErrf("bpc_fileOpen: bpc_fileWriteBuffer(%d, ..., %lu) failed\n",
                                         fd->tmpFd, nRead);
+                    bpc_fileZIO_close(&fdz);
                     bpc_fileDescFree(fd);
                     return NULL;
                 }
@@ -520,14 +535,47 @@ static int bpc_fileClose(bpc_attribCache_info *ac, FdInfo *fd, int newType, int 
 
         lseek(fd->tmpFd, 0, SEEK_SET);
         bpc_poolWrite_open(&pwInfo, ac->compress, NULL);
-        while ( (nRead = read(fd->tmpFd, fd->buffer, fd->bufferSize)) > 0 ) {
+        while ( (nRead = read(fd->tmpFd, fd->buffer, fd->bufferSize)) > 0 || (nRead < 0 && errno == EINTR) ) {
+            if ( nRead < 0 ) continue;
             bpc_poolWrite_write(&pwInfo, (uchar*)fd->buffer, nRead);
             fileSize += nRead;
+        }
+        if ( nRead < 0 ) {
+            bpc_logErrf("bpc_fileClose: can't read %s (errno = %d)\n", fd->tmpFileName->s, errno);
+            pwInfo.errorCnt++;
         }
         bpc_poolWrite_close(&pwInfo, &match, &digest, &poolFileSize, &errorCnt);
     }
 
     Stats.ErrorCnt += errorCnt;
+
+    if ( errorCnt ) {
+        /*
+         * Some errors are harmless, but if the content didn't get into the pool then the file must
+         * not get attributes that look complete.  Otherwise the next backups skip it, since size and
+         * mtime match, although there is no data.
+         */
+        bpc_strBuf *poolPath = bpc_strBuf_new();
+        STRUCT_STAT st;
+        int poolFileOk = 0;
+
+        if ( digest.len > 0 && fileSize > 0 ) {
+            bpc_digest_md52path(poolPath, ac->compress, &digest);
+            poolFileOk = !stat(poolPath->s, &st) && st.st_size > 0;
+        }
+        bpc_strBuf_free(poolPath);
+        if ( !poolFileOk ) {
+            bpc_logErrf("bpc_fileClose: %s could not be stored in the pool\n", fd->fileName->s);
+            bpc_fileDescFree(fd);
+            /*
+             * The receiver stops if it gets this error.  The generator, which stores symlinks and devices, would go on,
+             * and BackupPC would take the backup as complete.
+             */
+            if ( am_generator ) exit_cleanup(RERR_FILEIO);
+            errno = EIO;
+            return -1;
+        }
+    }
 
     if ( match ) {
         Stats.ExistFileCnt++;

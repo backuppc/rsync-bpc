@@ -28,6 +28,7 @@ void bpc_attribCache_init(bpc_attribCache_info *ac, char *hostName, int backupNu
     ac->compress      = compress;
     ac->keepDeleted   = 0;
     ac->cacheLruCnt   = 0;
+    ac->errorCnt      = 0;
     ac->bkupMergeList = NULL;
     ac->bkupMergeCnt  = 0;
     ac->deltaInfo     = NULL;
@@ -831,9 +832,9 @@ static void bpc_attribCache_flush_lruList(flush_info *info)
 
 /*
  * Flush some or all of the cache.  If all, then flush everything.  If path is not NULL
- * then just those entries that start with that path are flushed.
+ * then just those entries that start with that path are flushed.  Returns the number of errors.
  */
-void bpc_attribCache_flush(bpc_attribCache_info *ac, int all, char *path)
+int bpc_attribCache_flush(bpc_attribCache_info *ac, int all, char *path)
 {
     flush_info info;
     bpc_strBuf *attribPath = bpc_strBuf_new();
@@ -881,6 +882,8 @@ void bpc_attribCache_flush(bpc_attribCache_info *ac, int all, char *path)
         bpc_poolRefRequestFsck(ac->backupTopDir->s, 1);
     }
     bpc_strBuf_free(attribPath);
+    ac->errorCnt += info.errorCnt;
+    return info.errorCnt;
 }
 
 /*

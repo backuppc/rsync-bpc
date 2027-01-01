@@ -1249,7 +1249,13 @@ static int bpc_attrib_dirWriteOld(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir
         bpc_strBuf_free(attribPathTemp);
         return -1;
     }
-    bpc_fileZIO_close(&fd);
+    if ( bpc_fileZIO_close(&fd) ) {
+        bpc_logErrf("bpc_attrib_dirWrite: can't write to %s (errno = %d)\n", attribPathTemp->s, errno);
+        unlink(attribPathTemp->s);
+        bpc_strBuf_free(attribPath);
+        bpc_strBuf_free(attribPathTemp);
+        return -1;
+    }
     if ( rename(attribPathTemp->s, attribPath->s) ) {
         bpc_logErrf("bpc_attrib_dirWrite: rename from %s to %s failed\n", attribPathTemp->s, attribPath->s);
         bpc_strBuf_free(attribPath);
@@ -1389,7 +1395,6 @@ int bpc_attrib_dirWrite(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir *dir, cha
         }
         bpc_strBuf_strcpy(attribPathTemp, 0, attribPath->s);
         if ( oldDigest->len > 0 ) {
-            bpc_poolRefDeltaUpdate(deltaInfo, dir->compress, oldDigest, -1);
             bpc_strBuf_resize(attribPathTemp, attribPathLen + 1 + 2 * oldDigest->len + 1 + 16);
             bpc_digest_digest2str(oldDigest, attribPathTemp->s + attribPathLen);
         } else {
@@ -1401,6 +1406,7 @@ int bpc_attrib_dirWrite(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir *dir, cha
         } else {
             DIR *dirOs;
             struct dirent *dp;
+            int removeErr = 0;
             bpc_strBuf *deletePath;
 
             /*
@@ -1424,12 +1430,22 @@ int bpc_attrib_dirWrite(bpc_deltaCount_info *deltaInfo, bpc_attrib_dir *dir, cha
             while ( (dp = readdir(dirOs)) ) {
                 if ( strncmp(dp->d_name, baseAttribFileName, baseAttribFileNameLen) || !strcmp(dp->d_name, p) ) continue;
                 bpc_strBuf_snprintf(deletePath, 0, "%s/%s", attribPath->s, dp->d_name);
-                unlink(deletePath->s);
+                if ( unlink(deletePath->s) && errno != ENOENT ) {
+                    bpc_logErrf("bpc_attrib_dirWrite: can't remove old attrib file %s (errno = %d)\n", deletePath->s, errno);
+                    removeErr++;
+                    continue;
+                }
                 if ( BPC_LogLevel >= 5 ) bpc_logMsgf("bpc_attrib_dirWrite: removed other old attrib file %s\n", deletePath->s);
             }
             bpc_strBuf_free(deletePath);
             closedir(dirOs);
+            if ( removeErr ) {
+                bpc_strBuf_free(attribPath);
+                bpc_strBuf_free(attribPathTemp);
+                return -1;
+            }
         }
+        if ( oldDigest->len > 0 ) bpc_poolRefDeltaUpdate(deltaInfo, dir->compress, oldDigest, -1);
     }
 
     /*

@@ -244,6 +244,7 @@ int bpc_poolWrite_write(bpc_poolWrite_info *info, uchar *data, size_t dataLen)
                         info->errorCnt++;
                         bpc_logErrf("bpc_poolWrite_write: write of %lu bytes to %s failed, return = %d",
                                                     (unsigned long)info->bufferIdx, info->tmpFileName->s, (int)writeRet);
+                        unlink(info->tmpFileName->s);
                         return -1;
                     }
                     md5_update(&info->md5, info->buffer, info->bufferIdx);
@@ -290,6 +291,7 @@ int bpc_poolWrite_write(bpc_poolWrite_info *info, uchar *data, size_t dataLen)
                 info->errorCnt++;
                 bpc_logErrf("bpc_poolWrite_write: write of %lu bytes to %s failed, return = %d",
                                             (unsigned long)dataLen, info->tmpFileName->s, (int)writeRet);
+                unlink(info->tmpFileName->s);
                 return -1;
             }
             md5_update(&info->md5, data, dataLen);
@@ -299,7 +301,13 @@ int bpc_poolWrite_write(bpc_poolWrite_info *info, uchar *data, size_t dataLen)
              * We are at EOF.  Close the output file and re-open it for reading.
              * Compute the digests too.
              */
-            bpc_fileZIO_close(&info->fd);
+            info->fdOpen = 0;
+            if ( bpc_fileZIO_close(&info->fd) ) {
+                info->errorCnt++;
+                bpc_logErrf("bpc_poolWrite_write: write to %s failed on close (errno = %d)\n", info->tmpFileName->s, errno);
+                unlink(info->tmpFileName->s);
+                return -1;
+            }
             if ( bpc_fileZIO_open(&info->fd, info->tmpFileName->s, 0, info->compress) ) {
                 info->errorCnt++;
                 bpc_logErrf("bpc_poolWrite_write: can't open %s for reading", info->tmpFileName->s);
@@ -539,10 +547,17 @@ int bpc_poolWrite_write(bpc_poolWrite_info *info, uchar *data, size_t dataLen)
                         info->errorCnt++;
                         bpc_logErrf("bpc_poolWrite_write: write of %u bytes to %s failed, return = %d",
                                                     info->bufferIdx, info->tmpFileName->s, (int)writeRet);
+                        bpc_fileZIO_close(&info->fd);
+                        unlink(info->tmpFileName->s);
                         return -1;
                     }
                 }
-                bpc_fileZIO_close(&info->fd);
+                if ( bpc_fileZIO_close(&info->fd) ) {
+                    info->errorCnt++;
+                    bpc_logErrf("bpc_poolWrite_write: write to %s failed on close (errno = %d)\n", info->tmpFileName->s, errno);
+                    unlink(info->tmpFileName->s);
+                    return -1;
+                }
             }
             if ( info->fileSize > 0 ) {
                 char hexStr[BPC_DIGEST_LEN_MAX * 2 + 1];
