@@ -9,6 +9,7 @@
 use strict;
 use warnings;
 
+use Cwd;
 use FindBin;
 use Test::More;
 use lib "$FindBin::Bin/lib";
@@ -59,6 +60,35 @@ subtest(
             push(@wrong, map {"$_ is wrong, but the exit status is 0 (step $step)"} wrong(1, $second)) if ( !$status );
         }
         is(join("\n", splice(@wrong, 0, 20)), "", "the errors are reported");
+    }
+);
+
+subtest(
+    "the path of a directory is too long for its attributes" => sub {
+        start();
+        client("dir/file" => "file\n");
+        is(backup(), 0, "backup");
+        #
+        # The directory itself could be created on the server, but not the file with the attributes of its files
+        #
+        my $cwd = Cwd::getcwd();
+        my $max = 4095 - 30 - length("$Pc/1/f%2f");
+        chdir($Client);
+        for ( my $len = 0 ; $len < $max ; $len += 102 ) {
+            my $part = "y" x ($max - $len > 102 ? 100 : $max - $len);
+            mkdir($part) && chdir($part) or die("Can't create $part: $!\n");
+        }
+        writeFile("deep", "deep\n");
+        chdir($cwd);
+        client("dir/new" => "new\n");
+        foreach my $num ( 1, 2 ) {
+            is(backup() >> 8, 23, "only some files can't be stored");
+            run(0, 0, "--bpc-bkup-num", $num, "--bpc-bkup-merge", "$num/3/4", "/dir", "host:$Dir/restore$num/");
+            ok(-f "$Dir/restore$num/dir/new", "the other ones are in the backup");
+        }
+        system("rm", "-r", "$Client/" . "y" x 100);
+        is(backup(), 0, "backup without this directory");
+        is(join(" ", wrong(3, tree($Client))), "", "it is complete");
     }
 );
 

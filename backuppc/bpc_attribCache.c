@@ -17,6 +17,7 @@
  * with this program; if not, visit the http://fsf.org website.
  */
 
+#include <limits.h>
 #include "backuppc.h"
 
 #define  BPC_ATTRIBCACHE_DIR_COUNT_MAX        (380)
@@ -753,6 +754,21 @@ typedef struct {
     int errorCnt;
 } flush_info;
 
+/*
+ * Returns 1 if an attrib file can't exist, since its path or the name of one of its directories is too long
+ */
+static int attribPathTooLong(char *topDir, char *attribPath)
+{
+    char *p, *q;
+
+    /* attrib_ is followed by the digest */
+    if ( strlen(topDir) + strlen(attribPath) + 2 * BPC_DIGEST_LEN_MAX + 2 >= PATH_MAX ) return 1;
+    for ( p = attribPath ; (q = strchr(p, '/')) ; p = q + 1 ) {
+        if ( q - p > NAME_MAX ) return 1;
+    }
+    return 0;
+}
+
 static void bpc_attribCache_dirWrite(bpc_attribCache_dir *attr, flush_info *info)
 {
     int status;
@@ -764,6 +780,14 @@ static void bpc_attribCache_dirWrite(bpc_attribCache_dir *attr, flush_info *info
             if ( BPC_LogLevel >= 9 ) bpc_logMsgf("bpc_attribCache_dirWrite: skipping %s (doesn't match %s)\n", (char*)attr->key.key, info->path);
             return;
         }
+    }
+    if ( !info->ac->readOnly && attr->dirty && attribPathTooLong(info->ac->backupTopDir->s, attr->key.key) ) {
+        /*
+         * This isn't an error that prevents other files from being stored.  A client can always create such a
+         * directory, and no backup could be completed anymore.
+         */
+        bpc_logErrf("bpc_attribCache_dirWrite: path of %s is too long; the files in this directory can't be stored\n", (char*)attr->key.key);
+        attr->dirty = 0;
     }
     if ( !info->ac->readOnly && attr->dirty ) {
         bpc_digest *oldDigest = bpc_attrib_dirDigestGet(&attr->dir);

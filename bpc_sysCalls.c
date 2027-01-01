@@ -1948,6 +1948,17 @@ int bpc_mkdir(const char *dirName, mode_t mode)
         return -1;
     }
 
+    /*
+     * The attributes of the files in this directory are stored in it too.  If their path is too long, they can't be
+     * written, and no backup of this client would be completed anymore.  So skip this directory, as if it couldn't be
+     * created itself.  Leave some space for a higher number of the backup.
+     */
+    if ( strlen(path->s) > MAXPATHLEN - 1 - 80 ) {
+        errno = ENAMETOOLONG;
+        bpc_strBuf_free(path);
+        return -1;
+    }
+
     if ( acOldUsed && !bpc_attribCache_getFile(&acOld, (char*)dirName, 0, 0) ) {
         file = bpc_attribCache_getFile(&acOld, (char*)dirName, 1, 0);
         file->type = BPC_FTYPE_DELETED;
