@@ -354,8 +354,13 @@ ssize_t bpc_fileZIO_write(bpc_fileZIO_fd *fd, uchar *buf, size_t nWrite)
     return nWrite;
 }
 
+/*
+ * Returns 0 on success, -1 if the last data couldn't be written.
+ */
 int bpc_fileZIO_close(bpc_fileZIO_fd *fd)
 {
+    int ret = 0;
+
     if ( fd->fd < 0 ) return -1;
 
     if ( fd->compressLevel ) {
@@ -363,14 +368,14 @@ int bpc_fileZIO_close(bpc_fileZIO_fd *fd)
             /*
              * Flush the output file
              */
-            bpc_fileZIO_write(fd, NULL, 0);
+            if ( bpc_fileZIO_write(fd, NULL, 0) < 0 ) ret = -1;
             deflateEnd(&fd->strm);
         } else {
             inflateEnd(&fd->strm);
         }
     }
     if ( BPC_LogLevel >= 8 ) bpc_logMsgf("bpc_fileZIO_close(%d)\n", fd->fd);
-    close(fd->fd);
+    if ( close(fd->fd) < 0 && fd->write && errno != EINTR ) ret = -1;
     if ( fd->lineBuf ) free(fd->lineBuf);
     fd->lineBuf = NULL;
     if ( fd->buf ) {
@@ -379,7 +384,7 @@ int bpc_fileZIO_close(bpc_fileZIO_fd *fd)
         fd->buf = NULL;
     }
     fd->fd = -1;
-    return 0;
+    return ret;
 }
 
 int bpc_fileZIO_rewind(bpc_fileZIO_fd *fd)

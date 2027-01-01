@@ -245,6 +245,7 @@ void bpc_poolWrite_repeatPoolWrite(bpc_poolWrite_info *info, char *fileName);
 int bpc_poolWrite_copyToPool(bpc_poolWrite_info *info, char *poolPath, char *fileName);
 void bpc_poolWrite_addToPool(bpc_poolWrite_info *info, char *fileName, int v3PoolFile);
 int bpc_poolWrite_unmarkPendingDelete(char *poolPath);
+void bpc_poolWrite_markUsed(char *poolPath);
 
 /*
  * General library routines
@@ -397,6 +398,7 @@ typedef struct {
     int readOnly;
     int keepDeleted;
     uint cacheLruCnt;
+    int errorCnt;               /* number of times that something couldn't be written */
 
     /*
      * optional merging of backups to create view for restore
@@ -461,7 +463,7 @@ int bpc_attribCache_setInode(bpc_attribCache_info *ac, ino_t inode, bpc_attrib_f
 int bpc_attribCache_deleteInode(bpc_attribCache_info *ac, ino_t inode);
 int bpc_attribCache_getDirEntryCnt(bpc_attribCache_info *ac, char *path);
 ssize_t bpc_attribCache_getDirEntries(bpc_attribCache_info *ac, char *path, char *entries, ssize_t entrySize);
-void bpc_attribCache_flush(bpc_attribCache_info *ac, int all, char *path);
+int bpc_attribCache_flush(bpc_attribCache_info *ac, int all, char *path);
 void bpc_attribCache_getFullMangledPath(bpc_attribCache_info *ac, bpc_strBuf *path, char *dirName, int backupNum);
 
 #endif

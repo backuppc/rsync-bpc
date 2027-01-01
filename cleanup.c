@@ -200,7 +200,8 @@ NORETURN void _exit_cleanup(int code, const char *file, int line)
 #include "case_N.h"
 		switch_step++;
 
-                bpc_sysCall_cleanup();
+		if (bpc_sysCall_cleanup() < 0)
+			exit_code = RERR_FILEIO;
 
 		if (cleanup_fname)
 			do_unlink(cleanup_fname);

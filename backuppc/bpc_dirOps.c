@@ -165,15 +165,22 @@ int bpc_path_refCountAllInodeMax(bpc_deltaCount_info *deltaInfo, char *path, int
 
     if ( BPC_LogLevel >= 6 ) bpc_logMsgf("bpc_path_refCountAll(%s)\n", path);
     if ( !(dir = opendir(path)) ) {
-        return errorCnt;
+        if ( errno == ENOENT || errno == ENOTDIR ) return errorCnt;
+        bpc_logErrf("bpc_path_refCountAll: can't open directory %s (errno %d)\n", path, errno);
+        return ++errorCnt;
     }
     filePath = bpc_strBuf_new();
     dirList = bpc_strBuf_new();
-    while ( (dp = readdir(dir)) ) {
+    while ( (errno = 0, dp = readdir(dir)) ) {
         if ( !strcmp(dp->d_name, ".") || !strcmp(dp->d_name, "..") ) continue;
         bpc_strBuf_snprintf(filePath, 0, "%s/%s", path, dp->d_name);
         if ( BPC_LogLevel >= 8 ) bpc_logMsgf("bpc_path_refCountAll: got %s\n", filePath->s);
-        if ( stat(filePath->s, &st) ) continue;
+        if ( stat(filePath->s, &st) ) {
+            if ( errno == ENOENT ) continue;
+            bpc_logErrf("bpc_path_refCountAll: can't stat %s (errno %d)\n", filePath->s, errno);
+            errorCnt++;
+            continue;
+        }
         if ( S_ISDIR(st.st_mode) ) {
             /*
              * To avoid recursing with dir still open (consuming an open fd), remember all the dirs
@@ -200,6 +207,10 @@ int bpc_path_refCountAllInodeMax(bpc_deltaCount_info *deltaInfo, char *path, int
                 bpc_attrib_dirDestroy(&dir);
             }
         }
+    }
+    if ( errno ) {
+        bpc_logErrf("bpc_path_refCountAll: can't read directory %s (errno %d)\n", path, errno);
+        errorCnt++;
     }
     closedir(dir);
     /*

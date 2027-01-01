@@ -244,6 +244,7 @@ int bpc_poolWrite_write(bpc_poolWrite_info *info, uchar *data, size_t dataLen)
                         info->errorCnt++;
                         bpc_logErrf("bpc_poolWrite_write: write of %lu bytes to %s failed, return = %d",
                                                     (unsigned long)info->bufferIdx, info->tmpFileName->s, (int)writeRet);
+                        unlink(info->tmpFileName->s);
                         return -1;
                     }
                     md5_update(&info->md5, info->buffer, info->bufferIdx);
@@ -290,6 +291,7 @@ int bpc_poolWrite_write(bpc_poolWrite_info *info, uchar *data, size_t dataLen)
                 info->errorCnt++;
                 bpc_logErrf("bpc_poolWrite_write: write of %lu bytes to %s failed, return = %d",
                                             (unsigned long)dataLen, info->tmpFileName->s, (int)writeRet);
+                unlink(info->tmpFileName->s);
                 return -1;
             }
             md5_update(&info->md5, data, dataLen);
@@ -299,7 +301,13 @@ int bpc_poolWrite_write(bpc_poolWrite_info *info, uchar *data, size_t dataLen)
              * We are at EOF.  Close the output file and re-open it for reading.
              * Compute the digests too.
              */
-            bpc_fileZIO_close(&info->fd);
+            info->fdOpen = 0;
+            if ( bpc_fileZIO_close(&info->fd) ) {
+                info->errorCnt++;
+                bpc_logErrf("bpc_poolWrite_write: write to %s failed on close (errno = %d)\n", info->tmpFileName->s, errno);
+                unlink(info->tmpFileName->s);
+                return -1;
+            }
             if ( bpc_fileZIO_open(&info->fd, info->tmpFileName->s, 0, info->compress) ) {
                 info->errorCnt++;
                 bpc_logErrf("bpc_poolWrite_write: can't open %s for reading", info->tmpFileName->s);
@@ -367,6 +375,11 @@ int bpc_poolWrite_write(bpc_poolWrite_info *info, uchar *data, size_t dataLen)
                 if ( st.st_size > 0 ) {
                     bpc_candidate_file *candidateFile;
                     if ( (st.st_mode & S_IXOTH) && bpc_poolWrite_unmarkPendingDelete(poolPath->s) ) {
+                        /*
+                         * BackupPC_refCountUpdate might have deleted the file while we waited for
+                         * the lock; that's no error, just check this slot again.
+                         */
+                        if ( stat(poolPath->s, &st) || st.st_size == 0 ) continue;
                         bpc_logErrf("Couldn't unmark candidate matching file %s (skipped; errno = %d)\n", poolPath->s, errno);
                         info->errorCnt++;
                         break;
@@ -539,10 +552,17 @@ int bpc_poolWrite_write(bpc_poolWrite_info *info, uchar *data, size_t dataLen)
                         info->errorCnt++;
                         bpc_logErrf("bpc_poolWrite_write: write of %u bytes to %s failed, return = %d",
                                                     info->bufferIdx, info->tmpFileName->s, (int)writeRet);
+                        bpc_fileZIO_close(&info->fd);
+                        unlink(info->tmpFileName->s);
                         return -1;
                     }
                 }
-                bpc_fileZIO_close(&info->fd);
+                if ( bpc_fileZIO_close(&info->fd) ) {
+                    info->errorCnt++;
+                    bpc_logErrf("bpc_poolWrite_write: write to %s failed on close (errno = %d)\n", info->tmpFileName->s, errno);
+                    unlink(info->tmpFileName->s);
+                    return -1;
+                }
             }
             if ( info->fileSize > 0 ) {
                 char hexStr[BPC_DIGEST_LEN_MAX * 2 + 1];
@@ -572,6 +592,7 @@ int bpc_poolWrite_write(bpc_poolWrite_info *info, uchar *data, size_t dataLen)
                 bpc_digest_append_ext(&info->digest, 0);
                 bpc_poolWrite_addToPool(info, info->match[iMatch].fileName->s, info->match[iMatch].v3File);
             } else {
+                bpc_poolWrite_markUsed(info->match[iMatch].fileName->s);
                 info->digest       = info->match[iMatch].digest;
                 info->retValue     = 1;
                 info->poolFileSize = info->match[iMatch].fileSize;
@@ -714,27 +735,25 @@ void bpc_poolWrite_repeatPoolWrite(bpc_poolWrite_info *info, char *fileNameArg)
     bpc_poolWrite_write(info, NULL, 0);
 }
 
-int bpc_poolWrite_copyToPool(bpc_poolWrite_info *info, char *poolPath, char *fileName)
+static int bpc_poolWrite_copyFile(char *toPath, char *fromPath)
 {
-    int fdRead, fdWrite;
-    int nRead, nWrite;
+    int fdRead, fdWrite, nRead, nWrite, ret = -1;
 
-    if ( BPC_LogLevel >= 6 ) bpc_logMsgf("bpc_poolWrite_copyToPool: copy %s -> %s \n", fileName, poolPath);
-
-    if ( (fdWrite = open(poolPath, O_WRONLY | O_CREAT | O_EXCL, 0666)) < 0 ) {
-        info->errorCnt++;
-        bpc_logErrf("bpc_poolWrite_copyToPool: can't open/create %s for writing", poolPath);
+    if ( (fdRead = open(fromPath, O_RDONLY)) < 0 ) {
+        bpc_logErrf("bpc_poolWrite_copyToPool: can't open %s for reading (errno = %d)\n", fromPath, errno);
         return -1;
     }
-    if ( (fdRead = open(fileName, O_RDONLY)) < 0 ) {
-        info->errorCnt++;
-        bpc_logErrf("bpc_poolWrite_copyToPool: can't open %s for reading", fileName);
-        close(fdWrite);
+    if ( (fdWrite = open(toPath, O_WRONLY | O_CREAT | O_TRUNC, 0666)) < 0 ) {
+        bpc_logErrf("bpc_poolWrite_copyToPool: can't open/create %s for writing (errno = %d)\n", toPath, errno);
+        close(fdRead);
         return -1;
     }
 
-    while ( (nRead = read(fdRead, info->buffer, BPC_POOL_WRITE_BUF_SZ)) > 0 ) {
-        uchar *p = info->buffer;
+    /*
+     * info->buffer can't be used here; it is NULL after bpc_poolWrite_repeatPoolWrite()
+     */
+    while ( (nRead = read(fdRead, TempBuf, sizeof(TempBuf))) > 0 || (nRead < 0 && errno == EINTR) ) {
+        uchar *p = TempBuf;
         int thisWrite;
 
         nWrite  = 0;
@@ -743,20 +762,64 @@ int bpc_poolWrite_copyToPool(bpc_poolWrite_info *info, char *poolPath, char *fil
                 thisWrite = write(fdWrite, p, nRead - nWrite);
             } while ( thisWrite < 0 && errno == EINTR );
             if ( thisWrite < 0 ) {
-                info->errorCnt++;
-                bpc_logErrf("bpc_poolWrite_copyToPool: write to %s failed (errno = %d)", poolPath, errno);
+                bpc_logErrf("bpc_poolWrite_copyToPool: write to %s failed (errno = %d)\n", toPath, errno);
                 close(fdWrite);
                 close(fdRead);
-                unlink(poolPath);
                 return -1;
             }
             p      += thisWrite;
             nWrite += thisWrite;
         }
     }
-    close(fdWrite);
     close(fdRead);
-    return 0;
+    if ( close(fdWrite) < 0 || nRead < 0 ) {
+        bpc_logErrf("bpc_poolWrite_copyToPool: copy from %s to %s failed (errno = %d)\n", fromPath, toPath, errno);
+    } else {
+        ret = 0;
+    }
+    return ret;
+}
+
+/*
+ * Add a file to the pool if it can't be linked.  Our own temporary file is just renamed.  If this isn't possible,
+ * since the pool is split across several file systems, the file is copied.  Everybody can use the pool file as soon
+ * as it exists, so the copy gets its name at the end.
+ *
+ * Returns 0 on success, 1 if somebody else has just added this pool file, and -1 after an error.
+ */
+int bpc_poolWrite_copyToPool(bpc_poolWrite_info *info, char *poolPath, char *fileName)
+{
+    bpc_strBuf *tmpPath = bpc_strBuf_new();
+    STRUCT_STAT st;
+    int i, ret = -1;
+
+    if ( !stat(poolPath, &st) ) {
+        ret = 1;
+    } else if ( !strcmp(fileName, info->tmpFileName->s) && !rename(fileName, poolPath) ) {
+        ret = 0;
+    } else {
+        if ( BPC_LogLevel >= 6 ) bpc_logMsgf("bpc_poolWrite_copyToPool: copy %s -> %s \n", fileName, poolPath);
+        bpc_strBuf_snprintf(tmpPath, 0, "%s.%d", poolPath, getpid());
+        /*
+         * BackupPC_refCountUpdate removes files with unknown names from the pool, also if somebody is still writing
+         * them.  Then try it again.
+         */
+        for ( i = 0 ; i < 3 && ret < 0 ; i++ ) {
+            if ( bpc_poolWrite_copyFile(tmpPath->s, fileName) ) break;
+            if ( !rename(tmpPath->s, poolPath) ) {
+                ret = 0;
+            } else if ( errno != ENOENT || i == 2 ) {
+                bpc_logErrf("bpc_poolWrite_copyToPool: rename %s -> %s failed (errno = %d)\n", tmpPath->s, poolPath, errno);
+                break;
+            }
+        }
+        if ( ret < 0 ) {
+            unlink(tmpPath->s);
+            info->errorCnt++;
+        }
+    }
+    bpc_strBuf_free(tmpPath);
+    return ret;
 }
 
 void bpc_poolWrite_addToPool(bpc_poolWrite_info *info, char *fileName, int v3PoolFile)
@@ -829,7 +892,9 @@ void bpc_poolWrite_addToPool(bpc_poolWrite_info *info, char *fileName, int v3Poo
          * If rename and regular file copy failed
          * then try again.
          */
-            if ( unlink(poolPath->s) ) {
+            if ( !rename(fileName, poolPath->s) ) {
+                /* atomic, so nobody else can get this slot */
+            } else if ( unlink(poolPath->s) ) {
             	bpc_logErrf("bpc_poolWrite_addToPool: remove %s failed; errno = %d\n", poolPath->s, errno);
             	bpc_unlockRangeFile(lockFd);
             	unlink(lockFile->s);
@@ -914,9 +979,18 @@ void bpc_poolWrite_addToPool(bpc_poolWrite_info *info, char *fileName, int v3Poo
              * file systems, or the fileName didn't get written.
              * Just copy the file instead (assuming fileName got written).
              */
-            if ( !bpc_poolWrite_copyToPool(info, poolPath->s, fileName) ) unlink(fileName);
-            bpc_strBuf_free(poolPath);
-            return;
+            int ret = bpc_poolWrite_copyToPool(info, poolPath->s, fileName);
+
+            if ( ret <= 0 ) {
+                if ( !strcmp(fileName, info->tmpFileName->s) ) unlink(fileName);
+                if ( !ret ) {
+                    chmod(poolPath->s, 0444);
+                    info->retValue     = v3PoolFile ? 2 : 0;
+                    info->poolFileSize = !stat(poolPath->s, &st) ? st.st_size : 0;
+                }
+                bpc_strBuf_free(poolPath);
+                return;
+            }
         }
     }
     bpc_strBuf_free(poolPath);
@@ -925,6 +999,19 @@ void bpc_poolWrite_addToPool(bpc_poolWrite_info *info, char *fileName, int v3Poo
      * a pool file with the same digest.
      */
     bpc_poolWrite_repeatPoolWrite(info, fileName);
+}
+
+/*
+ * A running backup writes its reference counts at the end.  Until then BackupPC_refCountUpdate
+ * doesn't know that an old pool file without other references is in use again; it would mark it in
+ * the first night and delete it in the second.  It keeps files that are younger than a week, so
+ * update the mtime (once per day is enough).
+ */
+void bpc_poolWrite_markUsed(char *poolPath)
+{
+    STRUCT_STAT st;
+
+    if ( !stat(poolPath, &st) && st.st_mtime < time(NULL) - 24 * 3600 ) utimes(poolPath, NULL);
 }
 
 /*

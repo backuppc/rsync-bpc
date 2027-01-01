@@ -194,6 +194,15 @@ static int64 getVarInt(uchar **bufPP, uchar *bufLast)
 }
 
 /*
+ * Returns false if the data ends in the middle of a number
+ */
+static int isVarInt(uchar *bufP, uchar *bufLast)
+{
+    while ( bufP < bufLast && (*bufP & 0x80) ) bufP++;
+    return bufP < bufLast;
+}
+
+/*
  * Write variable-length unsigned integer in 7 bit chunks, LSB first.
  *
  * To handle signed numbers, the very first LSB is a sign bit, meaning the first byte
@@ -305,7 +314,7 @@ int bpc_poolRefFileRead(bpc_refCount_info *info, char *fileName)
         close(fd);
         return -1;
     }
-    magic = CONV_BUF_TO_UINT32(bufP);
+    magic = nRead > 4 ? CONV_BUF_TO_UINT32(bufP) : 0;
     bufP += 4;
 
     if ( magic != BPC_POOL_REF_MAGIC ) {
@@ -314,6 +323,11 @@ int bpc_poolRefFileRead(bpc_refCount_info *info, char *fileName)
         return -1;
     }
 
+    if ( !isVarInt(bufP, buf + nRead) ) {
+        bpc_logErrf("bpc_poolRefFileRead: %s is truncated or damaged (no number of entries)\n", fileName);
+        close(fd);
+        return -1;
+    }
     entryCnt = getVarInt(&bufP, buf + nRead);
     if ( BPC_LogLevel >= 4 ) bpc_logMsgf("bpc_poolRefFileRead: got %d entries (nRead = %d)\n", entryCnt, nRead);
     /*
@@ -327,10 +341,15 @@ int bpc_poolRefFileRead(bpc_refCount_info *info, char *fileName)
         if ( nRead == sizeof(buf) && bufP > buf + nRead - 64
                 && bpc_poolRef_read_more_data(fd, buf, sizeof(buf), &nRead, &bufP, fileName) < 0 ) {
             bpc_logErrf("bpc_poolRefFileRead: can't read more data from %s (errno %d)\n", fileName, errno);
+            close(fd);
+            return -1;
+        }
+        if ( bufP >= buf + nRead || bufP[0] > sizeof(digest.digest) || !isVarInt(bufP + 1 + bufP[0], buf + nRead) ) {
+            bpc_logErrf("bpc_poolRefFileRead: %s is truncated or damaged (entry %u of %u)\n", fileName, i, entryCnt);
+            close(fd);
             return -1;
         }
         digest.len = *bufP++;
-        if ( digest.len > (int)sizeof(digest.digest) ) digest.len = sizeof(digest.digest);
         memcpy(digest.digest, bufP, digest.len);
         bufP += digest.len;
         count = getVarInt(&bufP, buf + nRead);

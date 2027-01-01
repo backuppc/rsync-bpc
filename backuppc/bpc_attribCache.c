@@ -17,6 +17,7 @@
  * with this program; if not, visit the http://fsf.org website.
  */
 
+#include <limits.h>
 #include "backuppc.h"
 
 #define  BPC_ATTRIBCACHE_DIR_COUNT_MAX        (380)
@@ -28,6 +29,7 @@ void bpc_attribCache_init(bpc_attribCache_info *ac, char *hostName, int backupNu
     ac->compress      = compress;
     ac->keepDeleted   = 0;
     ac->cacheLruCnt   = 0;
+    ac->errorCnt      = 0;
     ac->bkupMergeList = NULL;
     ac->bkupMergeCnt  = 0;
     ac->deltaInfo     = NULL;
@@ -752,6 +754,21 @@ typedef struct {
     int errorCnt;
 } flush_info;
 
+/*
+ * Returns 1 if an attrib file can't exist, since its path or the name of one of its directories is too long
+ */
+static int attribPathTooLong(char *topDir, char *attribPath)
+{
+    char *p, *q;
+
+    /* attrib_ is followed by the digest */
+    if ( strlen(topDir) + strlen(attribPath) + 2 * BPC_DIGEST_LEN_MAX + 2 >= PATH_MAX ) return 1;
+    for ( p = attribPath ; (q = strchr(p, '/')) ; p = q + 1 ) {
+        if ( q - p > NAME_MAX ) return 1;
+    }
+    return 0;
+}
+
 static void bpc_attribCache_dirWrite(bpc_attribCache_dir *attr, flush_info *info)
 {
     int status;
@@ -763,6 +780,14 @@ static void bpc_attribCache_dirWrite(bpc_attribCache_dir *attr, flush_info *info
             if ( BPC_LogLevel >= 9 ) bpc_logMsgf("bpc_attribCache_dirWrite: skipping %s (doesn't match %s)\n", (char*)attr->key.key, info->path);
             return;
         }
+    }
+    if ( !info->ac->readOnly && attr->dirty && attribPathTooLong(info->ac->backupTopDir->s, attr->key.key) ) {
+        /*
+         * This isn't an error that prevents other files from being stored.  A client can always create such a
+         * directory, and no backup could be completed anymore.
+         */
+        bpc_logErrf("bpc_attribCache_dirWrite: path of %s is too long; the files in this directory can't be stored\n", (char*)attr->key.key);
+        attr->dirty = 0;
     }
     if ( !info->ac->readOnly && attr->dirty ) {
         bpc_digest *oldDigest = bpc_attrib_dirDigestGet(&attr->dir);
@@ -831,9 +856,9 @@ static void bpc_attribCache_flush_lruList(flush_info *info)
 
 /*
  * Flush some or all of the cache.  If all, then flush everything.  If path is not NULL
- * then just those entries that start with that path are flushed.
+ * then just those entries that start with that path are flushed.  Returns the number of errors.
  */
-void bpc_attribCache_flush(bpc_attribCache_info *ac, int all, char *path)
+int bpc_attribCache_flush(bpc_attribCache_info *ac, int all, char *path)
 {
     flush_info info;
     bpc_strBuf *attribPath = bpc_strBuf_new();
@@ -881,6 +906,8 @@ void bpc_attribCache_flush(bpc_attribCache_info *ac, int all, char *path)
         bpc_poolRefRequestFsck(ac->backupTopDir->s, 1);
     }
     bpc_strBuf_free(attribPath);
+    ac->errorCnt += info.errorCnt;
+    return info.errorCnt;
 }
 
 /*
