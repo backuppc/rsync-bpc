@@ -375,6 +375,11 @@ int bpc_poolWrite_write(bpc_poolWrite_info *info, uchar *data, size_t dataLen)
                 if ( st.st_size > 0 ) {
                     bpc_candidate_file *candidateFile;
                     if ( (st.st_mode & S_IXOTH) && bpc_poolWrite_unmarkPendingDelete(poolPath->s) ) {
+                        /*
+                         * BackupPC_refCountUpdate might have deleted the file while we waited for
+                         * the lock; that's no error, just check this slot again.
+                         */
+                        if ( stat(poolPath->s, &st) || st.st_size == 0 ) continue;
                         bpc_logErrf("Couldn't unmark candidate matching file %s (skipped; errno = %d)\n", poolPath->s, errno);
                         info->errorCnt++;
                         break;
@@ -587,6 +592,7 @@ int bpc_poolWrite_write(bpc_poolWrite_info *info, uchar *data, size_t dataLen)
                 bpc_digest_append_ext(&info->digest, 0);
                 bpc_poolWrite_addToPool(info, info->match[iMatch].fileName->s, info->match[iMatch].v3File);
             } else {
+                bpc_poolWrite_markUsed(info->match[iMatch].fileName->s);
                 info->digest       = info->match[iMatch].digest;
                 info->retValue     = 1;
                 info->poolFileSize = info->match[iMatch].fileSize;
@@ -993,6 +999,19 @@ void bpc_poolWrite_addToPool(bpc_poolWrite_info *info, char *fileName, int v3Poo
      * a pool file with the same digest.
      */
     bpc_poolWrite_repeatPoolWrite(info, fileName);
+}
+
+/*
+ * A running backup writes its reference counts at the end.  Until then BackupPC_refCountUpdate
+ * doesn't know that an old pool file without other references is in use again; it would mark it in
+ * the first night and delete it in the second.  It keeps files that are younger than a week, so
+ * update the mtime (once per day is enough).
+ */
+void bpc_poolWrite_markUsed(char *poolPath)
+{
+    STRUCT_STAT st;
+
+    if ( !stat(poolPath, &st) && st.st_mtime < time(NULL) - 24 * 3600 ) utimes(poolPath, NULL);
 }
 
 /*

@@ -245,6 +245,7 @@ void bpc_poolWrite_repeatPoolWrite(bpc_poolWrite_info *info, char *fileName);
 int bpc_poolWrite_copyToPool(bpc_poolWrite_info *info, char *poolPath, char *fileName);
 void bpc_poolWrite_addToPool(bpc_poolWrite_info *info, char *fileName, int v3PoolFile);
 int bpc_poolWrite_unmarkPendingDelete(char *poolPath);
+void bpc_poolWrite_markUsed(char *poolPath);
 
 /*
  * General library routines

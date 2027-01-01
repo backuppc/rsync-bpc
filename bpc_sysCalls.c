@@ -951,6 +951,7 @@ int bpc_sysCall_poolFileCheck(char *fileName, struct file_struct *rsyncFile)
         Stats.InodeCurr  += 2;
         file->digest      = digest;
         file->isTemp      = 1;
+        if ( poolPath->s[0] ) bpc_poolWrite_markUsed(poolPath->s);
         bpc_strBuf_free(poolPath);
         return 0;
     } else {
