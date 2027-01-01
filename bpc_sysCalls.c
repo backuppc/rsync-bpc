@@ -1371,7 +1371,9 @@ int bpc_link(const char *targetName, const char *linkName)
 }
 
 /*
- * check and set the number of links on a file
+ * Check and set the number of links on a file.  It is never reduced, since nlinks is just the number of links that
+ * were found in this transfer.  If it was stopped, or if some directories or files were skipped, the other links are
+ * still in the backup, and would lose their contents later.  Each link that is removed is already subtracted.
  */
 int bpc_nlinkSet(const char *targetName, uint32 nlinks)
 {
@@ -1385,8 +1387,8 @@ int bpc_nlinkSet(const char *targetName, uint32 nlinks)
         return -1;
     }
 
-    if ( file->nlinks == nlinks ) {
-        if ( LogLevel >= 4 ) bpc_logMsgf("bpc_nlinkSet(%s, %u) -> no change\n", targetName, nlinks);
+    if ( file->nlinks >= nlinks ) {
+        if ( LogLevel >= 4 ) bpc_logMsgf("bpc_nlinkSet(%s, %u) -> no change (%u)\n", targetName, nlinks, file->nlinks);
         return 0;
     }
     if ( LogLevel >= 4 ) bpc_logMsgf("bpc_nlinkSet(%s, %u) -> was %u\n", targetName, nlinks, file->nlinks);
